@@ -86,7 +86,10 @@ def parse_pickup(value: str) -> str:
     if pickup < now:
         pickup += timedelta(days=1)
     if pickup < earliest:
-        raise MenuError(f"Самое раннее время выдачи — {earliest:%H:%M}")
+        suggested = earliest.replace(second=0, microsecond=0)
+        if suggested < earliest:
+            suggested += timedelta(minutes=1)
+        raise MenuError(f"Самое раннее время выдачи — {suggested:%H:%M}")
     open_h, open_m = map(int, c["open"].split(":"))
     close_h, close_m = map(int, c["close"].split(":"))
     if not (open_h, open_m) <= (hh, mm) < (close_h, close_m):
