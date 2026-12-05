@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -11,6 +12,7 @@ from typing import Any
 from openai import AsyncOpenAI
 
 import config
+import db
 from agent import menu
 from agent.tools import GUEST_TOOLS, run_guest_tool
 from agent.yk_mcp import yk
@@ -46,6 +48,36 @@ def guest_prompt() -> str:
 
 async def handle_guest_message(tg_id: int, text: str) -> Reply:
     history = _history[tg_id]
+    order = db.get_draft(tg_id)
+    confirmation = text.strip().lower().rstrip("!.")
+    previous_reply = history[-1].get("content", "") if history else ""
+
+    explicit_time = re.fullmatch(r"(?:к\s+)?([01]?\d|2[0-3]):([0-5]\d)", confirmation)
+    if explicit_time and order["items"]:
+        try:
+            pickup = menu.parse_pickup(":".join(explicit_time.groups()))
+        except menu.MenuError as exc:
+            return Reply(str(exc))
+        db.save_cart(order["id"], order["items"], order["total"], pickup)
+        summary = "\n".join(f"• {item['title']} × {item['qty']}" for item in order["items"])
+        answer = f"{summary}\nИтого {order['total']} ₽. Выдача в {pickup[11:16]}. Оформляем?"
+        history.append({"role": "user", "content": text})
+        history.append({"role": "assistant", "content": answer})
+        return Reply(answer)
+
+    if (
+        confirmation in {"да", "подтверждаю", "оформляем", "оплатить"}
+        and (confirmation == "оплатить" or previous_reply.strip().casefold().endswith("оформляем?"))
+        and order["items"]
+        and order["pickup_time"]
+    ):
+        reply = Reply(
+            f"Заказ на {order['total']} ₽ подтверждён. Нажмите кнопку оплаты.",
+            [{"type": "pay", "order_id": order["id"], "total": order["total"]}],
+        )
+        history.append({"role": "user", "content": text})
+        history.append({"role": "assistant", "content": reply.text})
+        return reply
     history.append({"role": "user", "content": text})
     messages: list[dict[str, Any]] = [{"role": "system", "content": guest_prompt()}, *history]
     actions: list[dict] = []
